@@ -29,15 +29,15 @@ void setupServo()
 
 Command parseCommand(const String& data)
 {
-    if (data == "INIT")
+    if (data.indexOf("INIT") != -1)
     {
         return CMD_INIT;
     }
-    if (data == "NORM")
+    if (data.indexOf("NORM") != -1)
     {
         return CMD_NORM;
     }
-    if (data == "DEVI")
+    if (data.indexOf("DEVI") != -1)
     {
         return CMD_DEVI;
     }
@@ -134,7 +134,7 @@ void processCommand(const String& data)
 void setup()
 {
     setupServo();
-    Serial.begin(4800);
+    Serial.begin(9600);
 
     Serial.setTimeout(50);
     Serial.println("Booting...");

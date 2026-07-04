@@ -1,22 +1,22 @@
 #include <LiquidCrystal_I2C.h>
-#include <SoftwareSerial.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <Wire.h>
 
-SoftwareSerial SerialMotor1(35, 34);
-SoftwareSerial SerialMotor2(32, 33);
+HardwareSerial SerialMotor1(1);
+HardwareSerial SerialMotor2(2);
+
 LiquidCrystal_I2C lcd(0x27, 20, 4);
 WebServer server(80);
 
 #define SDA_PIN 25
 #define SCL_PIN 26
 
-const char* WIFI_SSID = "*****";
-const char* WIFI_PASSWORD = "******";
+const char* WIFI_SSID = "Deco M5";
+const char* WIFI_PASSWORD = "tplinkMatthieu1972!";
 
-const int Butt1 = 9;
-const int Butt2 = 10;
+const int Butt1 = 27;
+const int Butt2 = 13;
 
 enum Direction
 {
@@ -94,7 +94,9 @@ void displayInitStatus(int motorNumber, int row, bool ok)
 
 void initMotorsParallel()
 {
+    delay(500);
     SerialMotor1.print("INIT");
+    delay(100);
     SerialMotor2.print("INIT");
     unsigned long startTime = millis();
     String data1 = "";
@@ -105,21 +107,33 @@ void initMotorsParallel()
     {
         if (!ok1 && SerialMotor1.available())
         {
-            data1 += SerialMotor1.readString();
+            data1 += SerialMotor1.readStringUntil(0);
+            Serial.print("Init results 1 : ");
+            Serial.println(data1);
             if (data1.indexOf("INIT") != -1)
                 ok1 = true;
         }
         if (!ok2 && SerialMotor2.available())
         {
-            data2 += SerialMotor2.readString();
+            data2 += SerialMotor2.readStringUntil(0);
+            Serial.print("Init results 2 : ");
+            Serial.println(data1);
+            for (int i = 0; i < data2.length(); i++) {
+                Serial.print((uint8_t)data2[i], HEX);
+                Serial.print(" ");
+            }
+            Serial.println();
             if (data2.indexOf("INIT") != -1)
                 ok2 = true;
         }
     }
+    
+    Serial.println("END OF INIT");
     Motor1_Connected = ok1;
     Motor2_Connected = ok2;
     displayInitStatus(1, 2, ok1);
     displayInitStatus(2, 3, ok2);
+    delay(100);
 }
 
 void runInitPhase()
@@ -128,7 +142,6 @@ void runInitPhase()
     lcd.setCursor(0, 0);
     lcd.print("Init moteurs...");
     initMotorsParallel();
-    delay(1500);
     lcd.setCursor(0, 3);
     lcd.print("M2:");
     lcd.setCursor(18, 2);
@@ -143,19 +156,40 @@ void connectWifi()
 {
     lcd.setCursor(0, 0);
     lcd.print("Connection Wifi...  ");
+    Serial.print("Connection to : ");
+    Serial.println(WIFI_SSID);
+    Serial.print("password : ");
+    Serial.println(WIFI_PASSWORD);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    while (WiFi.status() != WL_CONNECTED)
+
+
+    unsigned long startTime = millis();
+
+    while (millis() - startTime < 5000 && WiFi.status() != WL_CONNECTED)
     {
         delay(500);
         Serial.print(".");
     }
     lcd.setCursor(0, 0);
-    lcd.print("IP:                 ");
-    lcd.setCursor(0, 0);
-    lcd.print("IP:");
-    lcd.print(WiFi.localIP());
+    if (WiFi.status() != WL_CONNECTED)
+    {
+        lcd.print("Pas de wifi!        ");
+    }
+    else
+    {
+        
+        lcd.print("                    ");
+        lcd.setCursor(0, 0);
+        lcd.print(WIFI_SSID);
+        lcd.setCursor(0, 1);
+        lcd.print("IP:                 ");
+        lcd.setCursor(0, 1);
+        lcd.print("IP:");
+        lcd.print(WiFi.localIP());
+    }
+
 }
-void sendMotorCommand(SoftwareSerial& motorSerial, Status& motorStatus,
+void sendMotorCommand(HardwareSerial& motorSerial, Status& motorStatus,
                       Direction targetDir)
 {
     if (motorStatus != Idle)
@@ -165,7 +199,7 @@ void sendMotorCommand(SoftwareSerial& motorSerial, Status& motorStatus,
 }
 
 void handleButton(int buttonPin, int& lastState, Status& motorStatus,
-                  SoftwareSerial& motorSerial, Direction currentDir, int col,
+                  HardwareSerial& motorSerial, Direction currentDir, int col,
                   int row)
 {
     int b = digitalRead(buttonPin);
@@ -177,7 +211,7 @@ void handleButton(int buttonPin, int& lastState, Status& motorStatus,
     lastState = b;
 }
 
-std::pair<Command, Direction> parseResult(SoftwareSerial& motorSerial)
+std::pair<Command, Direction> parseResult(HardwareSerial& motorSerial)
 {
     if (!motorSerial.available())
         return { CMD_UNKNOWN, UNKN };
@@ -202,7 +236,7 @@ std::pair<Command, Direction> parseResult(SoftwareSerial& motorSerial)
     return { CMD_UNKNOWN, d };
 }
 
-void handleMotorSerial(SoftwareSerial& motorSerial, Status& motorStatus,
+void handleMotorSerial(HardwareSerial& motorSerial, Status& motorStatus,
                        Direction& dir, int col, int row)
 {
     auto result = parseResult(motorSerial);
@@ -223,8 +257,8 @@ void handleMotorSerial(SoftwareSerial& motorSerial, Status& motorStatus,
     else if (result.first == CMD_UNKNOWN && result.second != UNKN)
     {
         motorStatus = Idle;
-        lcd.setCursor(7, row);
-        lcd.print("Erreur !");
+        lcd.setCursor(4, row);
+        lcd.print("Erreur");
     }
 
     lcd.setCursor(col, row);
@@ -360,8 +394,8 @@ void setup()
     Serial.begin(9600);
     Serial.println("Starting...");
     setupPins();
-    SerialMotor1.begin(4800);
-    SerialMotor2.begin(4800);
+    SerialMotor1.begin(9600, SERIAL_8N1, 32, 33); // RX, TX
+    SerialMotor2.begin(9600, SERIAL_8N1, 22, 23); // RX, TX
     SerialMotor1.setTimeout(50);
     SerialMotor2.setTimeout(50);
     runInitPhase();
