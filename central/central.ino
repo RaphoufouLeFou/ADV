@@ -15,8 +15,12 @@ WebServer server(80);
 const char* WIFI_SSID = "Deco M5";
 const char* WIFI_PASSWORD = "tplinkMatthieu1972!";
 
+const char* AP_SSID = "Boitier de commande";
+
 const int Butt1 = 27;
 const int Butt2 = 13;
+
+const unsigned long MOTOR_COMMAND_TIMEOUT = 3000;
 
 enum Direction
 {
@@ -50,6 +54,9 @@ enum Status
 };
 Status Motor1_Status = Idle;
 Status Motor2_Status = Idle;
+
+unsigned long Motor1_CommandSentTime = 0;
+unsigned long Motor2_CommandSentTime = 0;
 
 byte norm[8] = {
     B01000, B01000, B01000, B01000, B01000, B01000, B01000, B01000
@@ -152,6 +159,31 @@ void runInitPhase()
     lcd.write((uint8_t)M2_Dir);
 }
 
+void startFallbackAP()
+{
+    Serial.println("Wifi introuvable, demarrage du point d'acces...");
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID);
+
+    IPAddress apIP = WiFi.softAPIP();
+
+    lcd.setCursor(0, 0);
+    lcd.print("                    ");
+    lcd.setCursor(0, 0);
+    lcd.print(AP_SSID);
+    lcd.setCursor(0, 1);
+    lcd.print("                    ");
+    lcd.setCursor(0, 1);
+    lcd.print("IP:");
+    lcd.print(apIP);
+
+    Serial.print("AP SSID: ");
+    Serial.println(AP_SSID);
+    Serial.print("AP IP: ");
+    Serial.println(apIP);
+}
+
 void connectWifi()
 {
     lcd.setCursor(0, 0);
@@ -170,14 +202,14 @@ void connectWifi()
         delay(500);
         Serial.print(".");
     }
-    lcd.setCursor(0, 0);
+
     if (WiFi.status() != WL_CONNECTED)
     {
-        lcd.print("Pas de wifi!        ");
+        startFallbackAP();
     }
     else
     {
-        
+        lcd.setCursor(0, 0);
         lcd.print("                    ");
         lcd.setCursor(0, 0);
         lcd.print(WIFI_SSID);
@@ -189,24 +221,26 @@ void connectWifi()
     }
 
 }
+
 void sendMotorCommand(HardwareSerial& motorSerial, Status& motorStatus,
-                      Direction targetDir)
+                      Direction targetDir, unsigned long& commandSentTime)
 {
     if (motorStatus != Idle)
         return;
     motorSerial.print(targetDir == DEVI ? "DEVI" : "NORM");
     motorStatus = Asked;
+    commandSentTime = millis();
 }
 
 void handleButton(int buttonPin, int& lastState, Status& motorStatus,
                   HardwareSerial& motorSerial, Direction currentDir, int col,
-                  int row)
+                  int row, unsigned long& commandSentTime)
 {
     int b = digitalRead(buttonPin);
     if (b == LOW && lastState == HIGH)
     { // Falling edge
         Direction dest = (currentDir == NORM) ? DEVI : NORM;
-        sendMotorCommand(motorSerial, motorStatus, dest);
+        sendMotorCommand(motorSerial, motorStatus, dest, commandSentTime);
     }
     lastState = b;
 }
@@ -237,8 +271,11 @@ std::pair<Command, Direction> parseResult(HardwareSerial& motorSerial)
 }
 
 void handleMotorSerial(HardwareSerial& motorSerial, Status& motorStatus,
-                       Direction& dir, int col, int row)
+                       Direction& dir, int col, int row,
+                       unsigned long& commandSentTime)
 {
+    bool dataArrived = motorSerial.available() > 0;
+
     auto result = parseResult(motorSerial);
     if (result.first == CMD_DONE)
     {
@@ -258,11 +295,30 @@ void handleMotorSerial(HardwareSerial& motorSerial, Status& motorStatus,
     {
         motorStatus = Idle;
         lcd.setCursor(4, row);
-        lcd.print("Erreur");
+        lcd.print("Erreur        ");
+    }
+
+    if (dataArrived)
+    {
+        // Reception of anything cancels the pending command timeout
+        commandSentTime = 0;
     }
 
     lcd.setCursor(col, row);
     lcd.write((uint8_t)dir);
+}
+
+void checkMotorTimeout(Status& motorStatus, unsigned long& commandSentTime,
+                       int row)
+{
+    if (motorStatus == Asked && commandSentTime != 0
+        && millis() - commandSentTime > MOTOR_COMMAND_TIMEOUT)
+    {
+        motorStatus = Idle;
+        commandSentTime = 0;
+        lcd.setCursor(4, row);
+        lcd.print("Erreur        ");
+    }
 }
 
 String statusToString(Status s)
@@ -345,22 +401,22 @@ void handleRoot()
 
 void handleM1Droit()
 {
-    sendMotorCommand(SerialMotor1, Motor1_Status, NORM);
+    sendMotorCommand(SerialMotor1, Motor1_Status, NORM, Motor1_CommandSentTime);
     server.send(200, "text/plain", "OK");
 }
 void handleM1Tourner()
 {
-    sendMotorCommand(SerialMotor1, Motor1_Status, DEVI);
+    sendMotorCommand(SerialMotor1, Motor1_Status, DEVI, Motor1_CommandSentTime);
     server.send(200, "text/plain", "OK");
 }
 void handleM2Droit()
 {
-    sendMotorCommand(SerialMotor2, Motor2_Status, NORM);
+    sendMotorCommand(SerialMotor2, Motor2_Status, NORM, Motor2_CommandSentTime);
     server.send(200, "text/plain", "OK");
 }
 void handleM2Tourner()
 {
-    sendMotorCommand(SerialMotor2, Motor2_Status, DEVI);
+    sendMotorCommand(SerialMotor2, Motor2_Status, DEVI, Motor2_CommandSentTime);
     server.send(200, "text/plain", "OK");
 }
 
@@ -408,10 +464,15 @@ void loop()
     server.handleClient();
 
     handleButton(Butt1, lastButt1_State, Motor1_Status, SerialMotor1, M1_Dir,
-                 18, 2);
+                 18, 2, Motor1_CommandSentTime);
     handleButton(Butt2, lastButt2_State, Motor2_Status, SerialMotor2, M2_Dir,
-                 18, 3);
+                 18, 3, Motor2_CommandSentTime);
 
-    handleMotorSerial(SerialMotor1, Motor1_Status, M1_Dir, 18, 2);
-    handleMotorSerial(SerialMotor2, Motor2_Status, M2_Dir, 18, 3);
+    handleMotorSerial(SerialMotor1, Motor1_Status, M1_Dir, 18, 2,
+                       Motor1_CommandSentTime);
+    handleMotorSerial(SerialMotor2, Motor2_Status, M2_Dir, 18, 3,
+                       Motor2_CommandSentTime);
+
+    checkMotorTimeout(Motor1_Status, Motor1_CommandSentTime, 2);
+    checkMotorTimeout(Motor2_Status, Motor2_CommandSentTime, 3);
 }
